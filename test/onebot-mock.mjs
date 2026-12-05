@@ -1,0 +1,28 @@
+export function startOneBotMock(t, { failActions = [], failTimes = {}, networkFailTimes = {} } = {}) {
+  const requests = [];
+  const failures = new Map(Object.entries(failTimes));
+  const networkFailures = new Map(Object.entries(networkFailTimes));
+  t.mock.method(globalThis, 'fetch', async (input, init = {}) => {
+    const action = new URL(input).pathname.slice(1);
+    const payload = init.body ? JSON.parse(init.body) : {};
+    const headers = Object.fromEntries(new Headers(init.headers));
+    const request = { action, payload, headers };
+    requests.push(request);
+    const networkRemaining = networkFailures.get(action) || 0;
+    if (networkRemaining > 0) {
+      networkFailures.set(action, networkRemaining - 1);
+      throw new TypeError('temporary network failure');
+    }
+    let result = { status: 'ok', retcode: 0, data: {} };
+    if (failActions.includes(action)) result = { status: 'failed', retcode: 100, message: 'mock failure' };
+    const remaining = failures.get(action) || 0;
+    if (remaining > 0) {
+      failures.set(action, remaining - 1);
+      result = { status: 'failed', retcode: 100, message: 'temporary mock failure' };
+    }
+    if (action === 'get_login_info' && result.status === 'ok') result = { status: 'ok', retcode: 0, data: { user_id: 424242, nickname: 'MockBot' } };
+    if (action === 'upload_group_file') request.pdf = Buffer.from(payload.file.replace(/^base64:\/\//, ''), 'base64');
+    return Response.json(result);
+  });
+  return { requests, endpoint: 'http://onebot.mock' };
+}

@@ -1,0 +1,45 @@
+{
+  "name": "dsh-bili-curator",
+  "version": "0.1.0",
+  "description": "Deliver Bilibili duty digests to QQ groups as merged forwards or PDF files.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "dsh-bili-curator": "./bin/dsh-bili-curator.mjs",
+    "bili-group-report": "./bin/dsh-bili-curator.mjs"
+  },
+  "exports": {
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:coverage": "node --test --experimental-test-coverage"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dieWehmut/dsh-bili-curator.git"
+  },
+  "homepage": "https://github.com/dieWehmut/dsh-bili-curator#readme",
+  "bugs": {
+    "url": "https://github.com/dieWehmut/dsh-bili-curator/issues"
+  },
+  "keywords": [
+    "bilibili",
+    "onebot",
+    "qq",
+    "digest",
+    "dsh"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}
