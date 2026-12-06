@@ -6,7 +6,11 @@ const FIELD_ALIASES = {
   publishedAt: ['发布时间', '发布于', '日期'],
   why: ['为什么值得', '推荐理由', '为什么'],
   comment: ['我的一句话', '一句话'],
+  cover: ['封面链接', '封面图', '封面', 'cover', 'pic', '图片'],
 };
+
+/** Image mode resolves its single cover in src/cover.mjs; re-exported for convenience. */
+export { resolveCover } from './cover.mjs';
 
 export function cleanText(value) {
   return String(value || '')
@@ -82,7 +86,7 @@ export function parseReport(markdown) {
 
   const items = sections.map((section) => {
     const fields = parseFields(section.lines);
-    const fallbackTitle = section.lines.map(cleanText).find((text) => text && !/^(?:UP|UP主|链接|播放|时长|档位|为什么|一句话|推荐)\*{0,2}\s*[：:]/i.test(text)) || '';
+    const fallbackTitle = section.lines.map(cleanText).find((text) => text && !/^(?:UP|UP主|链接|播放|时长|档位|为什么|一句话|推荐|封面链接|封面图|封面|cover|pic|图片)\*{0,2}\s*[：:]/i.test(text)) || '';
     return {
       bvid: section.bvid,
       title: cleanText(fields.title || fallbackTitle).slice(0, 60),
@@ -91,6 +95,8 @@ export function parseReport(markdown) {
       why: (fields.why || '').trim(),
       comment: (fields.comment || '').trim(),
       publishedAt: cleanText(fields.publishedAt),
+      // Optional cover URL for image mode; resolveCover decides whether it is usable.
+      cover: cleanText(fields.cover),
       // Legacy text behavior: never trust a report-provided URL, derive it from BV.
       url: 'https://www.bilibili.com/video/' + section.bvid,
     };

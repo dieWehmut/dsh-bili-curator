@@ -44,16 +44,66 @@ function clampRetryDelay(value) {
   return Math.min(Math.trunc(delayMs), SHARED_MAX_RETRY_DELAY_MS);
 }
 
-export async function loadDelivery(specifier) {
+export async function loadDelivery(specifier, modeLabel = 'PDF') {
   let module;
   try { module = await import(specifier); }
   catch (error) {
-    throw new InputError('PDF 模式需要 dsh-digest-delivery；无法加载 ' + specifier + '。请安装共享包或设置 DSH_DIGEST_DELIVERY_MODULE=file:///...。', { cause: error });
+    throw new InputError(modeLabel + ' 模式需要 dsh-digest-delivery；无法加载 ' + specifier + '。请安装共享包或设置 DSH_DIGEST_DELIVERY_MODULE=file:///...。', { cause: error });
   }
   for (const name of ['formatDigestText', 'createDigestPdf', 'deliverDigest']) {
     if (typeof module[name] !== 'function') throw new InputError('dsh-digest-delivery 缺少导出 ' + name + '()');
   }
   return module;
+}
+
+/**
+ * Image mode: exactly one cover image through the shared adapter, with the same single
+ * retry layer as PDF. Only ok === true together with confirmation === 'confirmed' counts
+ * as delivered; anything else throws so the caller never marks the videos as sent.
+ */
+export async function sendImage(config, digest, { image, filename } = {}) {
+  const delivery = await loadDelivery(config.deliveryModule, '图片');
+  if (!Buffer.isBuffer(image) || image.length === 0) throw new InputError('图片模式需要封面图片 Buffer');
+  const imageText = config.imageWithText ? await delivery.formatDigestText(digest) : undefined;
+  return withRetry(() => uploadImage(delivery, config, digest, { image, filename, imageText }), {
+    retries: config.deliveryRetries,
+    delayMs: config.retryDelayMs,
+  });
+}
+
+async function uploadImage(delivery, config, digest, { image, filename, imageText }) {
+  let result;
+  try {
+    result = await delivery.deliverDigest(digest, {
+      mode: 'image', image,
+      ...(filename === undefined ? {} : { imageFilename: filename }),
+      ...(imageText === undefined ? {} : { imageText }),
+      imageTextMode: config.imageTextAttached ? 'attached' : 'separate',
+      allowRemote: false,
+      endpoint: config.endpoint,
+      token: config.token,
+      groupId: config.groupId,
+      // Explicit budgets identical to PDF: the shared package owns transport retries, so the
+      // curator never stacks a second retry on top of an already retried failure.
+      maxAttempts: SHARED_TRANSPORT_ATTEMPTS,
+      retryDelayMs: clampRetryDelay(config.retryDelayMs),
+    });
+  } catch (error) {
+    if (error instanceof InputError) throw error;
+    const failure = new DeliveryError('图片投递失败：' + (error.message || error), { cause: error });
+    failure.exitCode = isProtocolFailure(error) ? 2 : 1;
+    failure.retryable = isCuratorRetryable(error);
+    throw failure;
+  }
+  if (result?.ok !== true || result?.confirmation !== 'confirmed') {
+    // An unconfirmed response may already have put part of the message on the wire
+    // (separate text before the image), so it is neither retried nor counted as delivered.
+    const failure = new DeliveryError('图片投递未获确认（ok=' + String(result?.ok) + '，confirmation=' + String(result?.confirmation) + '），不标记已发送');
+    failure.exitCode = 1;
+    failure.retryable = false;
+    throw failure;
+  }
+  return result;
 }
 
 /**

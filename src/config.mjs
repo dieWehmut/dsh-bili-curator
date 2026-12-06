@@ -17,9 +17,18 @@ function positiveInteger(value, fallback, name) {
   return result;
 }
 
+/** Image switches default to false; anything that is not an explicit boolean-ish value is a config error. */
+function booleanFlag(value, name) {
+  if (value === undefined || value === null || String(value).trim() === '') return false;
+  const normalized = String(value).trim().toLowerCase();
+  if (['1', 'true', 'yes', 'on'].includes(normalized)) return true;
+  if (['0', 'false', 'no', 'off'].includes(normalized)) return false;
+  throw new InputError(name + ' 仅支持 true 或 false，收到：' + value);
+}
+
 export function readConfig(env = process.env, argv = []) {
   const mode = env.BILI_GROUP_MODE || 'text';
-  if (!['text', 'pdf'].includes(mode)) throw new InputError('BILI_GROUP_MODE 仅支持 text 或 pdf，收到：' + mode);
+  if (!['text', 'pdf', 'image'].includes(mode)) throw new InputError('BILI_GROUP_MODE 仅支持 text、pdf 或 image，收到：' + mode);
   const groupId = positiveInteger(env.BILI_GROUP_ID, 1, 'BILI_GROUP_ID');
   const maxItems = positiveInteger(env.BILI_GROUP_MAX, 8, 'BILI_GROUP_MAX');
   const nodeCharLimit = positiveInteger(env.BILI_NODE_CHAR_LIMIT, 1800, 'BILI_NODE_CHAR_LIMIT');
@@ -46,6 +55,8 @@ export function readConfig(env = process.env, argv = []) {
     deliveryRetries,
     retryDelayMs,
     mode,
+    imageWithText: booleanFlag(env.BILI_IMAGE_WITH_TEXT, 'BILI_IMAGE_WITH_TEXT'),
+    imageTextAttached: booleanFlag(env.BILI_IMAGE_TEXT_ATTACHED, 'BILI_IMAGE_TEXT_ATTACHED'),
     dryRun: args.has('--dry-run'),
     force: args.has('--force'),
     deliveryModule: env.DSH_DIGEST_DELIVERY_MODULE || 'dsh-digest-delivery',

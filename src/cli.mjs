@@ -3,7 +3,8 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readConfig, localDay } from './config.mjs';
 import { InputError, DeliveryError } from './errors.mjs';
-import { parseReport, buildItemText, buildDigest } from './report.mjs';
+import { parseReport, buildItemText, buildDigest, resolveCover } from './report.mjs';
+import { downloadCover, coverFilename } from './cover.mjs';
 import { readState, writeStateAtomic } from './state.mjs';
 import { sendMergedForward } from './onebot.mjs';
 import { withRetry } from './retry.mjs';
@@ -53,6 +54,11 @@ export async function run(argv, { env = process.env, now = () => new Date(), log
         log('[dry-run] 将上传 PDF 到群 ' + config.groupId + '（' + items.length + ' 个视频，' + pdf.length + ' 字节）；不会联网或写状态。');
         const text = await delivery.formatDigestText(digest);
         if (text) log(String(text));
+      } else if (config.mode === 'image') {
+        // Image dry-run stays offline: no cover download, no OneBot call, no state write.
+        const cover = resolveCover(items);
+        log('[dry-run] 将以图片形式发送到群 ' + config.groupId + '（' + items.length + ' 个视频；封面：' + (cover || '报告未提供，发送时将退回合并转发') + '）；不会联网或写状态。');
+        log(items.map(buildItemText).join('\n\n———\n\n'));
       } else {
         const preview = items.map(buildItemText).join('\n\n———\n\n');
         log('[dry-run] 将以合并转发形式发送到群 ' + config.groupId + '（' + items.length + ' 个视频）：\n\n' + preview);
@@ -60,16 +66,42 @@ export async function run(argv, { env = process.env, now = () => new Date(), log
       return 0;
     }
 
+    let deliveredAs = '合并转发';
     if (config.mode === 'pdf') {
       const digest = buildDigest({ items, review, day, generatedAt: now().toISOString() });
       try {
         const { sendPdf } = await import('./delivery.mjs');
         await sendPdf(config, digest);
+        deliveredAs = ' PDF 文件';
       } catch (error) {
         // Module/config errors remain 2; shared OneBot/render delivery rejects are 1,
         // and protocol/data-class failures keep the 2 they were classified with.
         if (!(error instanceof InputError) && error.exitCode === undefined) error.exitCode = 1;
         throw error;
+      }
+    } else if (config.mode === 'image') {
+      const digest = buildDigest({ items, review, day, generatedAt: now().toISOString() });
+      // Exactly one cover, taken from the first item that has one.
+      const cover = resolveCover(items);
+      const downloaded = cover ? await downloadCover(cover, { errorLog }) : null;
+      if (downloaded) {
+        try {
+          const { sendImage } = await import('./delivery.mjs');
+          await sendImage(config, digest, { image: downloaded.buffer, filename: coverFilename(downloaded.format) });
+          deliveredAs = '图片';
+        } catch (error) {
+          // Same classification as PDF. A failed image delivery is a real failure and never a
+          // silent text fallback: with separate text the first message may already be on the wire.
+          if (!(error instanceof InputError) && error.exitCode === undefined) error.exitCode = 1;
+          throw error;
+        }
+      } else {
+        // No usable image: fall back to the unchanged text path and say why.
+        errorLog('[bili-group-report] 图片模式退回 text：' + (cover ? '封面下载失败（' + cover + '）' : '报告未提供可用封面'));
+        await withRetry(() => sendMergedForward(config, items), {
+          retries: config.deliveryRetries,
+          delayMs: config.retryDelayMs,
+        });
       }
     } else {
       await withRetry(() => sendMergedForward(config, items), {
@@ -84,7 +116,7 @@ export async function run(argv, { env = process.env, now = () => new Date(), log
       state.lastSentAt = now().toISOString();
       await writeStateAtomic(config.stateFile, state);
     }
-    log('[bili-group-report] 已以' + (config.mode === 'pdf' ? ' PDF 文件' : '合并转发') + '发送 ' + items.length + ' 个视频到群 ' + config.groupId + '：' + items.map((item) => item.bvid).join(','));
+    log('[bili-group-report] 已以' + deliveredAs + '发送 ' + items.length + ' 个视频到群 ' + config.groupId + '：' + items.map((item) => item.bvid).join(','));
     return 0;
   } catch (error) {
     errorLog('[bili-group-report] ' + (error.message || error));
