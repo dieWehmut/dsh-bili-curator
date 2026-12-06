@@ -24,7 +24,7 @@ PATH=/opt/dsh/node/bin:$PATH node bin/dsh-bili-curator.mjs
 | --- | --- | --- |
 | `BILI_DUTY_HOME` | `/root/.dsh/bili-duty` | 日报根目录，只读取 `out/本机日期.md` |
 | `BILI_GROUP_STATE` | `/root/.dsh/state/bili-group-report/state.json` | 旧版 `{date,sent:[],lastSentAt}` 状态 |
-| `BILI_GROUP_ID` | `866863654` | QQ 群号 |
+| `BILI_GROUP_ID` | `1` | QQ 群号；占位默认值（非真实群号），部署时必须显式设置 |
 | `BILI_ONEBOT_URL` | `http://127.0.0.1:3000` | OneBot HTTP 地址，支持 HTTP(S) |
 | `BILI_ONEBOT_TOKEN` | 空 | 可选 OneBot Bearer token；也接受 `ONEBOT_ACCESS_TOKEN` |
 | `BILI_GROUP_MAX` | `8` | 单次最多发送视频数 |

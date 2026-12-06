@@ -20,7 +20,7 @@ function positiveInteger(value, fallback, name) {
 export function readConfig(env = process.env, argv = []) {
   const mode = env.BILI_GROUP_MODE || 'text';
   if (!['text', 'pdf'].includes(mode)) throw new InputError('BILI_GROUP_MODE 仅支持 text 或 pdf，收到：' + mode);
-  const groupId = positiveInteger(env.BILI_GROUP_ID, 866863654, 'BILI_GROUP_ID');
+  const groupId = positiveInteger(env.BILI_GROUP_ID, 1, 'BILI_GROUP_ID');
   const maxItems = positiveInteger(env.BILI_GROUP_MAX, 8, 'BILI_GROUP_MAX');
   const nodeCharLimit = positiveInteger(env.BILI_NODE_CHAR_LIMIT, 1800, 'BILI_NODE_CHAR_LIMIT');
   const deliveryRetries = nonNegativeInteger(env.BILI_DELIVERY_RETRIES, 2, 'BILI_DELIVERY_RETRIES');
