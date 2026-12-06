@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { run, runCli } from '../src/cli.mjs';
+import { isOneBotOk } from '../src/onebot.mjs';
 import { startOneBotMock } from './onebot-mock.mjs';
 
 const report = await readFile(new URL('./fixtures/report.md', import.meta.url), 'utf8');
@@ -72,21 +73,91 @@ test('text sends merged forwards, gates duplicates, and writes state only after 
   assert.equal(await readFile(f.stateFile, 'utf8'), before);
 });
 
-test('text failure falls back, returns 1 on total failure and does not write state', async (t) => {
+test('text falls back only for explicit unsupported actions, returns 1 on total failure and writes no state', async (t) => {
   const f = await fixture();
-  const fallback = startOneBotMock(t, { failActions: ['send_group_forward_msg'] });
+  const fallback = startOneBotMock(t, { unsupportedActions: ['send_group_forward_msg'] });
   let env = { ...f.env, BILI_ONEBOT_URL: fallback.endpoint };
   assert.equal(await run([], { env, now, ...io() }), 0);
   assert.deepEqual(fallback.requests.map((r) => r.action), ['send_group_forward_msg', 'send_forward_msg']);
   assert.equal((await state(f.stateFile)).sent.length, 2);
 
   const g = await fixture();
-  const failed = startOneBotMock(t, { failActions: ['send_group_forward_msg', 'send_forward_msg'] });
+  const failed = startOneBotMock(t, { unsupportedActions: ['send_group_forward_msg', 'send_forward_msg'] });
   env = { ...g.env, BILI_ONEBOT_URL: failed.endpoint };
   assert.equal(await run([], { env, now, ...io() }), 1);
-  assert.equal(failed.requests.filter((request) => request.action === 'send_group_forward_msg').length, 3);
+  // Unsupported actions are never retried: exactly one attempt per action.
+  assert.deepEqual(failed.requests.map((r) => r.action), ['send_group_forward_msg', 'send_forward_msg']);
   await assert.rejects(readFile(g.stateFile), { code: 'ENOENT' });
 });
+
+test('text never falls back for a transient failure and never writes state', async (t) => {
+  const f = await fixture();
+  const mock = startOneBotMock(t, { failActions: ['send_group_forward_msg'] });
+  const env = { ...f.env, BILI_ONEBOT_URL: mock.endpoint };
+  assert.equal(await run([], { env, now, ...io() }), 1);
+  // retcode 100 is not an unsupported-action signal: one curator retry layer, no fallback.
+  assert.deepEqual(mock.requests.map((r) => r.action), [
+    'send_group_forward_msg', 'send_group_forward_msg', 'send_group_forward_msg',
+  ]);
+  await assert.rejects(readFile(f.stateFile), { code: 'ENOENT' });
+});
+
+test('text falls back for an explicit HTTP unsupported action only', async (t) => {
+  const f = await fixture();
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const action = new URL(input).pathname.slice(1);
+    if (action === 'send_group_forward_msg') {
+      return new Response(JSON.stringify({ status: 'failed', retcode: 1404, wording: 'unsupported' }), { status: 404 });
+    }
+    return Response.json({ status: 'ok', retcode: 0, data: { message_id: 1 } });
+  });
+  const env = { ...f.env, BILI_ONEBOT_URL: 'http://onebot.mock' };
+  assert.equal(await run([], { env, now, ...io() }), 0);
+  assert.equal(globalThis.fetch.mock.callCount(), 2, 'one unsupported attempt plus one fallback');
+  assert.equal((await state(f.stateFile)).sent.length, 2);
+});
+
+test('text fails closed on a permanent HTTP failure without retry or fallback', async (t) => {
+  const f = await fixture();
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ status: 'failed', retcode: 100 }, { status: 400 }));
+  const env = { ...f.env, BILI_ONEBOT_URL: 'http://onebot.mock' };
+  assert.equal(await run([], { env, now, ...io() }), 1);
+  assert.equal(globalThis.fetch.mock.callCount(), 1);
+  await assert.rejects(readFile(f.stateFile), { code: 'ENOENT' });
+});
+
+test('isOneBotOk only confirms synchronous ok responses with integer retcode 0 and non-null data', () => {
+  assert.equal(isOneBotOk({ status: 'ok', retcode: 0, data: {} }), true);
+  assert.equal(isOneBotOk({ retcode: 0, data: {} }), true);
+  assert.equal(isOneBotOk({ status: 'ok', retcode: 0, data: null }), false, 'null data');
+  assert.equal(isOneBotOk({ status: 'ok', retcode: 0 }), false, 'missing data');
+  assert.equal(isOneBotOk({ status: 'async', retcode: 0, data: {} }), false, 'async acceptance');
+  assert.equal(isOneBotOk({ status: 'failed', retcode: 0, data: {} }), false, 'failed status');
+  assert.equal(isOneBotOk({ status: 'ok', retcode: '0', data: {} }), false, 'string retcode');
+  assert.equal(isOneBotOk({ status: 'ok', retcode: 0.5, data: {} }), false, 'non-integer retcode');
+  assert.equal(isOneBotOk({ status: 'ok', retcode: 1404, data: {} }), false, 'non-zero retcode');
+  assert.equal(isOneBotOk({ status: 'ok', data: {} }), false, 'missing retcode');
+  assert.equal(isOneBotOk(null), false);
+  assert.equal(isOneBotOk([]), false);
+  assert.equal(isOneBotOk('ok'), false);
+});
+
+for (const [name, build] of [
+  ['async acceptance', () => Response.json({ status: 'async', retcode: 0, data: { message_id: 1 } })],
+  ['null data', () => Response.json({ status: 'ok', retcode: 0, data: null })],
+  ['missing data', () => Response.json({ status: 'ok', retcode: 0 })],
+  ['non-integer retcode', () => Response.json({ status: 'ok', retcode: '0', data: {} })],
+  ['array body', () => Response.json([{ status: 'ok', retcode: 0, data: {} }])],
+]) {
+  test('text fails closed on ' + name + ' without retry or fallback', async (t) => {
+    const f = await fixture();
+    t.mock.method(globalThis, 'fetch', async () => build());
+    const env = { ...f.env, BILI_ONEBOT_URL: 'http://onebot.mock' };
+    assert.equal(await run([], { env, now, ...io() }), 2);
+    assert.equal(globalThis.fetch.mock.callCount(), 1, 'protocol/data-class failures are never retried');
+    await assert.rejects(readFile(f.stateFile), { code: 'ENOENT' });
+  });
+}
 
 test('pdf uses only upload_group_file, sends valid Chinese PDF, and never forward nodes', async (t) => {
   const f = await fixture();
@@ -114,6 +185,7 @@ test('pdf failure returns 1, preserves state, and pdf dry-run has no network/sta
   const mock = startOneBotMock(t, { failActions: ['upload_group_file'] });
   let env = { ...f.env, BILI_ONEBOT_URL: mock.endpoint, BILI_GROUP_MODE: 'pdf' };
   assert.equal(await run([], { env, now, ...io() }), 1);
+  assert.equal(mock.requests.length, 3, 'one curator retry layer: retries + 1 attempts');
   assert.deepEqual(await state(f.stateFile), old);
 
   const dry = startOneBotMock(t);
@@ -189,21 +261,23 @@ for (const mode of ['text', 'pdf']) {
     const f = await fixture();
     const action = mode === 'text' ? 'send_group_forward_msg' : 'upload_group_file';
     const mock = startOneBotMock(t, mode === 'text'
-      ? { failTimes: { send_group_forward_msg: 2, send_forward_msg: 1 } }
+      ? { failTimes: { send_group_forward_msg: 2 } }
       : { networkFailTimes: { upload_group_file: 1 } });
     const env = { ...f.env, BILI_ONEBOT_URL: mock.endpoint, BILI_GROUP_MODE: mode };
     assert.equal(await run([], { env, now, ...io() }), 0);
-    assert.equal(mock.requests.length, mode === 'text' ? 4 : 2);
+    // One curator retry layer only: retries (2) + 1 attempts, and no legacy forward fallback.
+    assert.equal(mock.requests.length, mode === 'text' ? 3 : 2);
+    assert.ok(mock.requests.every((request) => request.action === action), 'no fallback action');
     assert.deepEqual((await state(f.stateFile)).sent, ['BV1AAA111', 'BV1BBB222']);
   });
 }
 
-test('protocol failure is not retried', async (t) => {
+test('protocol failure is not retried and never falls back', async (t) => {
   const f = await fixture();
   t.mock.method(globalThis, 'fetch', async () => new Response('not JSON', { status: 502 }));
   const env = { ...f.env, BILI_ONEBOT_URL: 'http://onebot.mock' };
   assert.equal(await run([], { env, now, ...io() }), 2);
-  assert.equal(globalThis.fetch.mock.callCount(), 2, 'legacy forward fallback remains');
+  assert.equal(globalThis.fetch.mock.callCount(), 1, 'no retry and no legacy forward fallback');
   await assert.rejects(readFile(f.stateFile), { code: 'ENOENT' });
 });
 

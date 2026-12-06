@@ -33,20 +33,20 @@ PATH=/opt/dsh/node/bin:$PATH node bin/dsh-bili-curator.mjs
 | `BILI_NODE_CHAR_LIMIT` | `1800` | text 单节点字符上限，沿用旧换行切分 |
 | `BILI_GROUP_MODE` | `text` | `text` 或 `pdf` |
 | `DSH_DIGEST_DELIVERY_MODULE` | `dsh-digest-delivery` | PDF 动态 import 的包名或 `file:///绝对路径.mjs` |
-| `BILI_DELIVERY_RETRIES` | `2` | text/PDF 投递失败后的额外重试次数；`0` 禁用重试 |
-| `BILI_RETRY_DELAY_MS` | `200` | 首次重试等待毫秒数，后续按 2 倍退避 |
+| `BILI_DELIVERY_RETRIES` | `2` | 本仓库唯一的重试层：仅对共享包在首个响应就拒绝的失败（如 OneBot 业务错误）追加的重试次数，上限 10；`0` 禁用重试。协议/数据类错误与共享包已重试过的传输失败不再叠加第二层 |
+| `BILI_RETRY_DELAY_MS` | `200` | 首次重试等待毫秒数，后续按 2 倍确定性退避（无随机）；传给共享包时限制在 0..30000 |
 
 `--dry-run`：不联网、不写状态。PDF dry-run 在本地调用 `renderCuratorPdf` 并验证其返回 Buffer，仍不上传；必要的临时输出仅位于系统临时目录并立即清理，绝不写 `BILI_GROUP_STATE`。
 
 `--force`：忽略当日已发送 gate，但**成功后也不写状态**，与旧版一致。
 
-退出码：`0` = 无日报/无新条目或成功；`1` = text 转发或 PDF 投递失败；`2` = 配置、解析、IO、OneBot 协议或共享包加载/渲染异常。
+退出码：`0` = 无日报/无新条目或成功；`1` = text 转发或 PDF 投递失败（含 OneBot 业务错误与显式不支持的动作）；`2` = 配置、解析、IO、OneBot 协议/数据类异常（非 JSON、缺 retcode、retcode 非整数、`status: 'async'`、`data` 为 null）或共享包加载/渲染异常。
 
 ## text（默认）
 
 按行首 `### BV...` 解析，保留旧标题、三档档位、UP、链接、为什么值得、一句话和转发文本行为。链接始终按 BV 生成。多行推荐理由和一句话会完整保留。`## 存疑复核` 起为独立尾部，其中的 `### BV...` 不会进入去重或发送。
 
-每个视频构造一个或多个 `{type:'node',data:{name,uin,content}}`，先调用 `send_group_forward_msg`，失败再试 `send_forward_msg`。text/PDF 都按同一配置对失败投递做有限退避重试，缺包、渲染和配置错误不重试。仅成功后原子写状态；跨日重置 `sent`，重复运行不发送已发 BV。
+每个视频构造一个或多个 `{type:'node',data:{name,uin,content}}`，先调用 `send_group_forward_msg`；仅当响应明确表示动作不支持（HTTP 404/405/501 或 `retcode 1404`）时才回退到 `send_forward_msg`，其余失败一律 fail-closed，不回退、不重试。成功判定要求同步 `status: 'ok'`（若存在）、整数 `retcode === 0` 且 `data` 非 null。text/PDF 共用同一重试配置：每类错误只由一层重试，本仓库只重试共享包首次即拒绝的失败，退避为确定性 2 倍、无随机；协议/数据类错误、共享包已重试过的传输失败、缺包、渲染和配置错误都不重试。仅成功后原子写状态；跨日重置 `sent`，重复运行不发送已发 BV。
 
 ## PDF 与共享包契约
 
@@ -62,10 +62,11 @@ PATH=/opt/dsh/node/bin:$PATH node bin/dsh-bili-curator.mjs
 await deliverDigest(digest, {
   mode: 'pdf', endpoint, token, groupId,
   pdf: renderedBuffer,
+  maxAttempts: 3, retryDelayMs, // 共享包自身的传输重试预算（唯一一层）
 });
 ```
 
-共享包可生成 PDF，也接受调用方传入的 `options.pdf=Buffer`、`filename/fontPath/timeoutMs` 扩展并负责上传（OneBot `file` 使用 `base64://` 前缀，调用方传入 `allowRemote: false` 禁止远程资源）。本调用方先渲染 PDF（保留“存疑复核”尾部），再以 `options.pdf: Buffer` 交给共享包，确保不重复渲染、不重复上传。PDF 不是转发 node，投递链中只使用 `upload_group_file`。缺包或缺导出时退出码为 2（本地渲染/上传失败按投递失败为 1），并提示安装共享包或配置 `DSH_DIGEST_DELIVERY_MODULE=file:///...`。中文渲染由共享包及字体配置负责；本仓库 mock 验证中文 UTF-16BE 字节进入上传 PDF。
+共享包可生成 PDF，也接受调用方传入的 `options.pdf=Buffer`、`filename/fontPath/timeoutMs` 扩展并负责上传（OneBot `file` 使用 `base64://` 前缀，调用方传入 `allowRemote: false` 禁止远程资源）。本调用方先渲染 PDF（保留“存疑复核”尾部），再以 `options.pdf: Buffer` 交给共享包，确保不重复渲染、不重复上传。PDF 不是转发 node，投递链中只使用 `upload_group_file`。缺包或缺导出时退出码为 2（本地渲染/上传失败按投递失败为 1），并提示安装共享包或配置 `DSH_DIGEST_DELIVERY_MODULE=file:///...`。本调用方显式传入 `maxAttempts: 3` 与限制在 0..30000 的 `retryDelayMs`，由共享包承担传输层重试；共享包已重试过的失败（`details.attempts > 1`）本仓库不再叠加第二层。协议/数据类错误（`INVALID_JSON`、`INVALID_ONEBOT_RESPONSE`、`INVALID_RETCODE`、`ONEBOT_ASYNC_PENDING`、`INVALID_ONEBOT_DATA`）与不可重试的 HTTP 状态一律不重试，退出码为 2。中文渲染由共享包及字体配置负责；本仓库 mock 验证中文 UTF-16BE 字节进入上传 PDF。
 
 ## 生产切换（仅说明，当前不要修改 cron）
 

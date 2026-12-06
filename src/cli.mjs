@@ -46,7 +46,8 @@ export async function run(argv, { env = process.env, now = () => new Date(), log
         try {
           pdf = await renderCuratorPdf(delivery, digest);
         } catch (error) {
-          if (!(error instanceof InputError)) error.exitCode = 1;
+          // Keep an already classified exit code (protocol failures stay 2).
+          if (!(error instanceof InputError) && error.exitCode === undefined) error.exitCode = 1;
           throw error;
         }
         log('[dry-run] 将上传 PDF 到群 ' + config.groupId + '（' + items.length + ' 个视频，' + pdf.length + ' 字节）；不会联网或写状态。');
@@ -65,8 +66,9 @@ export async function run(argv, { env = process.env, now = () => new Date(), log
         const { sendPdf } = await import('./delivery.mjs');
         await sendPdf(config, digest);
       } catch (error) {
-        // Module/config errors remain 2; shared OneBot/render delivery rejects are 1.
-        if (!(error instanceof InputError)) error.exitCode = 1;
+        // Module/config errors remain 2; shared OneBot/render delivery rejects are 1,
+        // and protocol/data-class failures keep the 2 they were classified with.
+        if (!(error instanceof InputError) && error.exitCode === undefined) error.exitCode = 1;
         throw error;
       }
     } else {

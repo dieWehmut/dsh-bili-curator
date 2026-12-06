@@ -1,6 +1,49 @@
 import { DeliveryError, InputError } from './errors.mjs';
 import { withRetry } from './retry.mjs';
 
+/** Explicit transport budget handed to the shared package (its own single retry layer). */
+export const SHARED_TRANSPORT_ATTEMPTS = 3;
+const SHARED_MAX_RETRY_DELAY_MS = 30_000;
+/** Statuses the shared package retries itself. */
+const RETRYABLE_HTTP_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504]);
+/** Shared codes that describe an unusable response: never retried by anyone. */
+const PROTOCOL_CODES = new Set([
+  'INVALID_JSON',
+  'INVALID_ONEBOT_RESPONSE',
+  'INVALID_RETCODE',
+  'ONEBOT_ASYNC_PENDING',
+  'INVALID_ONEBOT_DATA',
+]);
+
+function sharedCode(error) {
+  return typeof error?.code === 'string' ? error.code : '';
+}
+
+/** Protocol/data-class failures keep exit code 2 and are never retried. */
+function isProtocolFailure(error) {
+  return PROTOCOL_CODES.has(sharedCode(error));
+}
+
+/**
+ * The curator retries only failures the shared layer refused on its first response
+ * (details.attempts === 1, e.g. an OneBot business error). Anything the shared layer
+ * already retried (details.attempts > 1) stays a single layer, and protocol/data-class
+ * failures plus non-retryable HTTP statuses are never retried at all.
+ */
+function isCuratorRetryable(error) {
+  if (isProtocolFailure(error)) return false;
+  if (sharedCode(error) === 'HTTP_ERROR' && !RETRYABLE_HTTP_STATUSES.has(error?.details?.status)) return false;
+  const attempts = Number(error?.details?.attempts);
+  if (Number.isFinite(attempts) && attempts > 1) return false;
+  return true;
+}
+
+function clampRetryDelay(value) {
+  const delayMs = Number(value);
+  if (!Number.isFinite(delayMs) || delayMs <= 0) return 0;
+  return Math.min(Math.trunc(delayMs), SHARED_MAX_RETRY_DELAY_MS);
+}
+
 export async function loadDelivery(specifier) {
   let module;
   try { module = await import(specifier); }
@@ -20,6 +63,7 @@ export async function loadDelivery(specifier) {
 export async function sendPdf(config, digest) {
   const delivery = await loadDelivery(config.deliveryModule);
   const pdf = await renderCuratorPdf(delivery, digest);
+  // Single curator layer: it only re-runs uploads the shared layer refused outright.
   return withRetry(() => uploadPdf(delivery, config, digest, pdf), {
     retries: config.deliveryRetries,
     delayMs: config.retryDelayMs,
@@ -34,11 +78,16 @@ async function uploadPdf(delivery, config, digest, pdf) {
       endpoint: config.endpoint,
       token: config.token,
       groupId: config.groupId,
+      // Explicit budgets: the shared package retries transport failures itself, so the
+      // curator never stacks a second retry on top of an already retried failure.
+      maxAttempts: SHARED_TRANSPORT_ATTEMPTS,
+      retryDelayMs: clampRetryDelay(config.retryDelayMs),
     });
   } catch (error) {
     if (error instanceof InputError) throw error;
     const failure = new DeliveryError('PDF 投递失败：' + (error.message || error), { cause: error });
-    failure.exitCode = 1;
+    failure.exitCode = isProtocolFailure(error) ? 2 : 1;
+    failure.retryable = isCuratorRetryable(error);
     throw failure;
   }
 }

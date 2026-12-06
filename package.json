@@ -24,6 +24,18 @@
   "engines": {
     "node": ">=22"
   },
+  "peerDependencies": {
+    "cordis": "^3.0.0",
+    "dsh-digest-delivery": "^0.1.0"
+  },
+  "peerDependenciesMeta": {
+    "cordis": {
+      "optional": true
+    },
+    "dsh-digest-delivery": {
+      "optional": true
+    }
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/dieWehmut/dsh-bili-curator.git"
