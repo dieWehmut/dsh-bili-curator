@@ -65,7 +65,7 @@ await deliverDigest(digest, {
 });
 ```
 
-共享包可生成 PDF，也接受调用方传入的 `options.pdf=Buffer`、`filename/fontPath/timeoutMs` 扩展并负责上传（OneBot `file` 为裸 base64）。本调用方先渲染 PDF（保留“存疑复核”尾部），再以 `options.pdf: Buffer` 交给共享包，确保不重复渲染、不重复上传。PDF 不是转发 node，投递链中只使用 `upload_group_file`。缺包或缺导出时退出码为 2（本地渲染/上传失败按投递失败为 1），并提示安装共享包或配置 `DSH_DIGEST_DELIVERY_MODULE=file:///...`。中文渲染由共享包及字体配置负责；本仓库 mock 验证中文 UTF-16BE 字节进入上传 PDF。
+共享包可生成 PDF，也接受调用方传入的 `options.pdf=Buffer`、`filename/fontPath/timeoutMs` 扩展并负责上传（OneBot `file` 使用 `base64://` 前缀，调用方传入 `allowRemote: false` 禁止远程资源）。本调用方先渲染 PDF（保留“存疑复核”尾部），再以 `options.pdf: Buffer` 交给共享包，确保不重复渲染、不重复上传。PDF 不是转发 node，投递链中只使用 `upload_group_file`。缺包或缺导出时退出码为 2（本地渲染/上传失败按投递失败为 1），并提示安装共享包或配置 `DSH_DIGEST_DELIVERY_MODULE=file:///...`。中文渲染由共享包及字体配置负责；本仓库 mock 验证中文 UTF-16BE 字节进入上传 PDF。
 
 ## 生产切换（仅说明，当前不要修改 cron）
 

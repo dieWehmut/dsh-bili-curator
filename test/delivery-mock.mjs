@@ -56,6 +56,7 @@ export async function deliverDigest(digest, options) {
   if (options.mode !== 'pdf') throw new Error('test mock only supports pdf');
   const pdf = options.pdf || await createDigestPdf(digest);
   if (!Buffer.isBuffer(pdf)) throw new Error('PDF must be a Buffer');
+  if (options.allowRemote !== false) throw new Error('PDF delivery must disable remote assets');
   const response = await fetch(options.endpoint + '/upload_group_file', {
     method: 'POST',
     headers: {
@@ -64,7 +65,7 @@ export async function deliverDigest(digest, options) {
     },
     body: JSON.stringify({
       group_id: options.groupId,
-      file: pdf.toString('base64'),
+      file: 'base64://' + pdf.toString('base64'),
       name: options.filename || 'bili-digest.pdf',
     }),
   });

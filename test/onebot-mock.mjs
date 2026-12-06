@@ -21,7 +21,10 @@ export function startOneBotMock(t, { failActions = [], failTimes = {}, networkFa
       result = { status: 'failed', retcode: 100, message: 'temporary mock failure' };
     }
     if (action === 'get_login_info' && result.status === 'ok') result = { status: 'ok', retcode: 0, data: { user_id: 424242, nickname: 'MockBot' } };
-    if (action === 'upload_group_file') request.pdf = Buffer.from(payload.file.replace(/^base64:\/\//, ''), 'base64');
+    if (action === 'upload_group_file') {
+      if (!payload.file.startsWith('base64://')) throw new Error('PDF upload must use base64://');
+      request.pdf = Buffer.from(payload.file.slice('base64://'.length), 'base64');
+    }
     return Response.json(result);
   });
   return { requests, endpoint: 'http://onebot.mock' };

@@ -97,7 +97,7 @@ test('pdf uses only upload_group_file, sends valid Chinese PDF, and never forwar
   assert.equal(mock.requests[0].payload.group_id, 123456);
   assert.equal(mock.requests[0].payload.name, 'bili-digest.pdf');
   assert.equal(mock.requests[0].headers.authorization, 'Bearer secret');
-  assert.match(mock.requests[0].payload.file, /^[A-Za-z0-9+/]+={0,2}$/);
+  assert.match(mock.requests[0].payload.file, /^base64:\/\/[A-Za-z0-9+/]+={0,2}$/);
   assert.equal(mock.requests[0].pdf.subarray(0, 8).toString(), '%PDF-1.4');
   assert.match(mock.requests[0].pdf.toString(), /%%EOF/);
   assert.equal(mock.requests[0].pdf.includes(Buffer.from('中文视频：深度测试', 'utf16le').swap16()), true);
@@ -165,12 +165,19 @@ test('CLI runner keeps atomic state directory clean', async (t) => {
   const mock = startOneBotMock(t);
   const originalEnv = process.env;
   const originalArgv = process.argv;
+  const RealDate = Date;
+  class FixedDate extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [now()])); }
+    static now() { return now().getTime(); }
+  }
   t.after(() => {
     process.env = originalEnv;
     process.argv = originalArgv;
+    globalThis.Date = RealDate;
   });
   process.env = { ...f.env, BILI_ONEBOT_URL: mock.endpoint };
   process.argv = ['/opt/dsh/node/bin/node', '/absolute/path/to/bin.mjs'];
+  globalThis.Date = FixedDate;
   assert.equal(await runCli([]), 0);
   assert.deepEqual((await state(f.stateFile)).sent, ['BV1AAA111', 'BV1BBB222']);
   assert.deepEqual(await readdir(join(f.root, 'state')), ['state.json']);

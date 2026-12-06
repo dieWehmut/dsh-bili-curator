@@ -30,6 +30,7 @@ async function uploadPdf(delivery, config, digest, pdf) {
   try {
     return await delivery.deliverDigest(digest, {
       mode: 'pdf', pdf,
+      allowRemote: false,
       endpoint: config.endpoint,
       token: config.token,
       groupId: config.groupId,

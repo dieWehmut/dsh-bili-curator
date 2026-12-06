@@ -20,6 +20,17 @@ test('retry is bounded and preserves the final failure', async () => {
   assert.equal(attempts, 4);
 });
 
+test('retry counts are additional attempts, including zero retries', async () => {
+  for (const [retries, expectedAttempts] of [[0, 1], [1, 2]]) {
+    let attempts = 0;
+    await assert.rejects(withRetry(() => {
+      attempts++;
+      throw new Error('persistent failure');
+    }, { retries, delayMs: 0 }), /persistent failure/);
+    assert.equal(attempts, expectedAttempts);
+  }
+});
+
 test('non-retryable errors stop immediately', async () => {
   let attempts = 0;
   const failure = Object.assign(new Error('invalid response'), { name: 'DeliveryError', exitCode: 2 });
