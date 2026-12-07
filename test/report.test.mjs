@@ -68,3 +68,11 @@ test('PDF adapter preserves review in renderable item body without mutating dige
   assert.ok(pdf.includes(Buffer.from('存疑复核', 'utf16le').swap16()));
   assert.ok(pdf.includes(Buffer.from('BV1REVIEW', 'utf16le').swap16()));
 });
+
+test('missing publish time is never replaced by generatedAt', () => {
+  const { items, review } = parseReport(markdown);
+  const digest = buildDigest({ items, review, day: '2026-12-05', generatedAt: '2026-12-05T00:00:00.000Z' });
+  assert.equal(digest.items[1].publishedAt, undefined);
+  assert.equal(Object.hasOwn(digest.items[1], 'publishedAt'), true);
+  assert.equal(digestForPdf(digest).items.at(-1).publishedAt, undefined);
+});

@@ -148,7 +148,7 @@ export function buildDigest({ items, review, day, generatedAt }) {
     items: items.map((item) => ({
       title: item.title,
       source: item.up || item.bvid,
-      publishedAt: item.publishedAt || generatedAt,
+      publishedAt: item.publishedAt || undefined,
       summary: [
         item.bvid,
         item.tier ? '档位：' + item.tier : '',

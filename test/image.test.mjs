@@ -19,9 +19,11 @@ const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0
 const NL = '\n';
 
 const now = () => new Date('2026-12-05T10:00:00+08:00');
+/** cover.mock does not resolve; the guard still judges every host, so pin a public answer for it. */
+const coverLookup = async () => [{ address: '93.184.216.34', family: 4 }];
 const io = () => {
   const lines = [], errors = [];
-  return { lines, errors, log: (line) => lines.push(line), errorLog: (line) => errors.push(line) };
+  return { lines, errors, log: (line) => lines.push(line), errorLog: (line) => errors.push(line), lookup: coverLookup };
 };
 async function state(file) { return JSON.parse(await readFile(file, 'utf8')); }
 
@@ -129,7 +131,7 @@ test('downloadCover only accepts http(s) images with a legal signature and size'
   let handler = () => new Response(PNG, { headers: { 'content-type': 'image/png' } });
   t.mock.method(globalThis, 'fetch', async (input, init) => handler(new URL(input), init));
 
-  const good = await downloadCover(COVER, { errorLog });
+  const good = await downloadCover(COVER, { errorLog, lookup: coverLookup });
   assert.ok(good);
   assert.equal(good.format, 'png');
   assert.equal(good.contentType, 'image/png');
@@ -141,19 +143,19 @@ test('downloadCover only accepts http(s) images with a legal signature and size'
   assert.equal(await downloadCover('file:///etc/passwd', { errorLog }), null);
 
   handler = () => new Response('missing', { status: 404 });
-  assert.equal(await downloadCover(COVER, { errorLog }), null);
+  assert.equal(await downloadCover(COVER, { errorLog, lookup: coverLookup }), null);
 
   handler = () => new Response(PNG, { headers: { 'content-type': 'text/html' } });
-  assert.equal(await downloadCover(COVER, { errorLog }), null);
+  assert.equal(await downloadCover(COVER, { errorLog, lookup: coverLookup }), null);
 
   handler = () => new Response(Buffer.from('not an image'), { headers: { 'content-type': 'image/png' } });
-  assert.equal(await downloadCover(COVER, { errorLog }), null);
+  assert.equal(await downloadCover(COVER, { errorLog, lookup: coverLookup }), null);
 
   handler = () => new Response(PNG, { headers: { 'content-type': 'image/png' } });
-  assert.equal(await downloadCover(COVER, { errorLog, maxBytes: 8 }), null);
+  assert.equal(await downloadCover(COVER, { errorLog, maxBytes: 8, lookup: coverLookup }), null);
 
   handler = () => { throw new TypeError('cover host unreachable'); };
-  assert.equal(await downloadCover(COVER, { errorLog }), null);
+  assert.equal(await downloadCover(COVER, { errorLog, lookup: coverLookup }), null);
 
   assert.equal(errors.length, 7);
   assert.ok(errors[0].includes('封面 URL 无效或不是 HTTP(S)'));

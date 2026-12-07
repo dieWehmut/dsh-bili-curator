@@ -9,7 +9,7 @@ import { readState, writeStateAtomic } from './state.mjs';
 import { sendMergedForward } from './onebot.mjs';
 import { withRetry } from './retry.mjs';
 
-export async function run(argv, { env = process.env, now = () => new Date(), log = console.log, errorLog = console.error } = {}) {
+export async function run(argv, { env = process.env, now = () => new Date(), log = console.log, errorLog = console.error, lookup } = {}) {
   let config;
   try { config = readConfig(env, argv); }
   catch (error) { errorLog('[bili-group-report] ' + error.message); return 2; }
@@ -83,7 +83,7 @@ export async function run(argv, { env = process.env, now = () => new Date(), log
       const digest = buildDigest({ items, review, day, generatedAt: now().toISOString() });
       // Exactly one cover, taken from the first item that has one.
       const cover = resolveCover(items);
-      const downloaded = cover ? await downloadCover(cover, { errorLog }) : null;
+      const downloaded = cover ? await downloadCover(cover, { errorLog, lookup }) : null;
       if (downloaded) {
         try {
           const { sendImage } = await import('./delivery.mjs');

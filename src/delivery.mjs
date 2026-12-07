@@ -156,7 +156,7 @@ export function digestForPdf(digest) {
       {
         title: '存疑复核（不计入已发送视频）',
         source: digest.source,
-        publishedAt: digest.generatedAt,
+        publishedAt: undefined,
         summary: '',
         url: 'https://www.bilibili.com/',
         body: digest.review,

@@ -76,6 +76,10 @@ await deliverDigest(digest, {
 
 下载复用与 OneBot 相同的全局 `fetch` + `AbortSignal.timeout(15000)`，只允许 `http/https`，校验 `content-type` 为 `image/*`、魔数为 PNG/JPEG/GIF/WebP、体积 ≤ 5 MiB（`content-length` 预判 + 流式上限）。任何失败（无封面、下载失败、非图片、超限）都返回 `null` 并写日志 `[bili-group-report] 封面不可用（<原因>）：<url>`，随后记 `[bili-group-report] 图片模式退回 text：<原因>` 并走既有合并转发（`send_group_forward_msg`）：整轮不会失败，退出码仍为 `0` 并照常写已读状态。
 
+**SSRF 防护**：封面 URL 来自报告文件，属于不可信输入。`downloadCover` 在发起任何网络请求之前先判定主机：拒绝环回（`127.0.0.0/8`、`::1`）、私网（`10/8`、`172.16/12`、`192.168/16`、`fc00::/7`）、链路本地与云元数据（`169.254.0.0/16`、`fe80::/10`）、CGNAT（`100.64.0.0/10`）、组播与保留地址，以及 IPv4 十进制/十六进制/八进制混淆写法与 IPv6 `::ffff:` 映射形式；主机名会先做 DNS 解析并对**全部**返回记录逐一判定，任一记录命中即拒绝。`localhost`、`metadata.google.internal`、`*.internal`、`*.local` 等保留主机名直接拒绝。DNS 判定无条件执行（不因 `fetch` 被替换而跳过），因此代理、重试、埋点等 fetch 包装不会让防护失效。重定向改为手动逐跳跟随，每跳重新判定主机，最多 `MAX_COVER_REDIRECTS = 3` 跳，跳向非 `http/https` 协议立即中止。所有拒绝都发生在连接建立之前，实测私网与元数据地址的 fetch 次数为 0。
+
+**已知残留**：Node 内置 `fetch` 无法在连接层钉扎解析结果，域名判定与实际连接之间存在 DNS 重绑定（TOCTOU）窗口。
+
 取到图后调用共享包：
 
 ```js
